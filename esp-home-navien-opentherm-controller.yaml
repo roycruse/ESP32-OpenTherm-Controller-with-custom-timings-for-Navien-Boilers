@@ -1,0 +1,283 @@
+# =============================================================================
+# ESP32 OpenTherm Thermostat — Tuned for Navien Boiler (2026-12-04)
+# -----------------------------------------------------------------------------
+# Hardware RMT TX (1 MHz / 1 us crystal-clocked, zero CPU/Wi-Fi ISR jitter)
+# using local self-contained component: /homeassistant/esphome/components/opentherm/
+#
+# Measured Navien acceptance windows & dead-center values:
+#   - TX Half-Bit:         480 us (0%) .. 640 us (0%)  -> center: 560 us
+#                          (Navien internal RC oscillator runs ~12% slow: ~1120 us/bit)
+#   - TX Pulse Bias:       +10 us .. +40 us            -> center: +25 us
+#                          (compensates OpenTherm shield optocoupler ON/OFF asymmetry)
+#   - RX Sample Tick:      195 us .. 240 us            -> center: 218 us
+#                          (matches Navien ~1120 us/bit reply timing)
+#   - Inter-Message Delay: 100 ms .. 700 ms            -> peak:   400 ms
+# =============================================================================
+esphome:
+  name: esp32-opentherm-thermostat
+  friendly_name: ESP32 Opentherm Thermostat
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          if (!isnan(id(ot_tx_half_bit_us)->state)) {
+            id(ot_hub)->set_tx_half_bit_us(static_cast<uint16_t>(id(ot_tx_half_bit_us)->state));
+          }
+          if (!isnan(id(ot_tx_bias_us)->state)) {
+            id(ot_hub)->set_tx_bias_us(static_cast<int16_t>(id(ot_tx_bias_us)->state));
+          }
+          if (!isnan(id(ot_inter_msg_delay_ms)->state)) {
+            id(ot_hub)->set_inter_message_delay_ms(static_cast<uint16_t>(id(ot_inter_msg_delay_ms)->state));
+          }
+          if (!isnan(id(ot_rx_sample_us)->state)) {
+            id(ot_hub)->set_rx_sample_us(static_cast<uint16_t>(id(ot_rx_sample_us)->state));
+          }
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [opentherm]
+
+esp32:
+  board: wemos_d1_mini32
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_GPTIMER_ISR_IRAM_SAFE: "y"
+      CONFIG_GPTIMER_CTRL_FUNC_IN_IRAM: "y"
+      CONFIG_RMT_ISR_IRAM_SAFE: "y"
+    advanced:
+      flash_chip: generic
+      minimum_chip_revision: "3.1"
+      sram1_as_iram: true
+
+logger:
+  level: VERBOSE
+  initial_level: INFO
+  logs:
+    sensor: VERBOSE
+    binary_sensor: VERBOSE
+    switch: VERBOSE
+    number: VERBOSE
+
+api:
+  encryption:
+    key: "lfvxFesjBWHmj1/3h/3N6gsX+Sq0ett15oXyBNZ9YEc="
+  reboot_timeout: 0s  # Keeps web_server reachable without reboot loops if HA is offline
+
+web_server:
+  port: 80
+  local: true  # Serves UI directly from ESP32 flash (works with zero internet/HA)
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none  # Eliminates Wi-Fi modem-sleep timing jitter
+  reboot_timeout: 5min  # Self-heals Wi-Fi drops without needing a mains power-cycle
+  ap:
+    ssid: ESP32 Opentherm Fallback Hotspot
+    password: "Jinlr4lx32Yb"
+
+captive_portal:
+
+opentherm:
+  id: ot_hub
+  in_pin: GPIO21
+  out_pin: GPIO22
+
+# Boiler Flow Target (0..100% mapped across 35..75°C)
+output:
+  - platform: opentherm
+    t_set:
+      id: boiler_flow_temp
+      min_value: 35.0
+      max_value: 75.0
+      zero_means_zero: true
+
+# Exposes CH Flow Setpoint & DHW Setpoint to both Home Assistant and the local Web UI
+number:
+  - platform: template
+    id: ch_flow_setpoint
+    name: "Central Heating Flow Setpoint"
+    min_value: 35
+    max_value: 75
+    step: 0.5
+    unit_of_measurement: "°C"
+    icon: "mdi:thermometer-water"
+    optimistic: true
+    restore_value: true
+    initial_value: 45
+    set_action:
+      - output.set_level:
+          id: boiler_flow_temp
+          level: !lambda "return (x - 35.0) / 40.0;"
+
+  - platform: opentherm
+    t_dhw_set:
+      name: "Hot Water Setpoint"
+      min_value: 30
+      max_value: 60
+      step: 1
+      restore_value: true
+      initial_value: 60
+
+  # Live Hardware RMT TX & RX Timing Tuning (1 us steps — no reflashing needed)
+  - platform: template
+    id: ot_tx_half_bit_us
+    name: "OpenTherm TX Half-Bit"
+    min_value: 450
+    max_value: 650
+    step: 1
+    unit_of_measurement: "µs"
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 560
+    entity_category: config
+    set_action:
+      - lambda: |-
+          id(ot_hub)->set_tx_half_bit_us(static_cast<uint16_t>(x));
+          id(ot_hub)->reset_stats();
+
+  - platform: template
+    id: ot_tx_bias_us
+    name: "OpenTherm TX Pulse Bias"
+    min_value: -50
+    max_value: 50
+    step: 1
+    unit_of_measurement: "µs"
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 25
+    entity_category: config
+    set_action:
+      - lambda: |-
+          id(ot_hub)->set_tx_bias_us(static_cast<int16_t>(x));
+          id(ot_hub)->reset_stats();
+
+  - platform: template
+    id: ot_rx_sample_us
+    name: "OpenTherm RX Sample Tick"
+    min_value: 180
+    max_value: 240
+    step: 1
+    unit_of_measurement: "µs"
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 218
+    entity_category: config
+    set_action:
+      - lambda: |-
+          id(ot_hub)->set_rx_sample_us(static_cast<uint16_t>(x));
+          id(ot_hub)->reset_stats();
+
+  - platform: template
+    id: ot_inter_msg_delay_ms
+    name: "OpenTherm Inter-Message Delay"
+    min_value: 100
+    max_value: 700
+    step: 10
+    unit_of_measurement: "ms"
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 400
+    entity_category: config
+    set_action:
+      - lambda: |-
+          id(ot_hub)->set_inter_message_delay_ms(static_cast<uint16_t>(x));
+          id(ot_hub)->reset_stats();
+
+# Safe Fail-Off Default: CH stays OFF on boot/power-cut unless HA or Web UI turns it ON
+switch:
+  - platform: opentherm
+    ch_enable:
+      id: ch_enable
+      name: "Central Heating Enabled"
+      restore_mode: ALWAYS_OFF
+    dhw_enable:
+      id: dhw_enable
+      name: "Hot Water Enabled"
+      restore_mode: RESTORE_DEFAULT_ON
+
+# Standard OpenTherm Boiler Telemetry
+sensor:
+  - platform: opentherm
+    t_boiler:
+      name: "Boiler Flow Temp"
+    t_dhw:
+      name: "Hot Water Actual Temp"
+    t_exhaust:
+      name: "Boiler Flue Temp"
+    rel_mod_level:
+      name: "Boiler Modulation Level"
+    ch_pressure:
+      name: "CH Water Pressure"
+    dhw_flow_rate:
+      name: "DHW Flow Rate"
+    oem_diagnostic_code:
+      name: "Boiler OEM Diagnostic Code"
+
+  # Connectivity & Health Diagnostics
+  - platform: wifi_signal
+    name: "WiFi Signal"
+    update_interval: 60s
+    entity_category: diagnostic
+
+  - platform: uptime
+    name: "Uptime"
+    entity_category: diagnostic
+
+  - platform: template
+    name: "OpenTherm Success Rate"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 5s
+    entity_category: diagnostic
+    lambda: |-
+      return id(ot_hub)->get_success_rate();
+
+  - platform: template
+    name: "OpenTherm Timeouts"
+    accuracy_decimals: 0
+    update_interval: 5s
+    entity_category: diagnostic
+    lambda: |-
+      return id(ot_hub)->get_timeout_count();
+
+  - platform: template
+    name: "OpenTherm Protocol Errors"
+    accuracy_decimals: 0
+    update_interval: 5s
+    entity_category: diagnostic
+    lambda: |-
+      return id(ot_hub)->get_proto_error_count();
+
+binary_sensor:
+  - platform: status
+    name: "Status"
+    entity_category: diagnostic
+
+  - platform: opentherm
+    ch_active:
+      name: "Central Heating Active"
+    dhw_active:
+      name: "Hot Water Active"
+    flame_on:
+      name: "Boiler Flame On"
+    fault_indication:
+      name: "Boiler Fault"
+    diagnostic_indication:
+      name: "Boiler Diagnostic Event"
+
+button:
+  - platform: restart
+    name: "Restart"
+    entity_category: diagnostic
