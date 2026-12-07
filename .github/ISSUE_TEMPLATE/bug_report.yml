@@ -1,0 +1,37 @@
+name: Bug Report
+description: Report a compile, timing, or OpenTherm communication issue
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue, error rate, or unexpected boiler behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware & Boiler Details
+      placeholder: |
+        - Boiler model & firmware version:
+        - ESP32 board:
+        - OpenTherm shield & GPIO pins (in_pin / out_pin):
+        - ESPHome version:
+    validations:
+      required: true
+  - type: textarea
+    id: timings
+    attributes:
+      label: Current Timing Settings & Diagnostics
+      placeholder: |
+        - TX Half-Bit (µs):
+        - TX Pulse Bias (µs):
+        - RX Sample Tick (µs):
+        - Inter-Message Delay (ms):
+        - OpenTherm Success Rate / Timeouts / Protocol Errors:
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant ESPHome Logs (sanitize secrets first!)
+      render: text

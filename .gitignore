@@ -1,0 +1,17 @@
+# ESPHome build artifacts
+.esphome/
+*.bin
+*.elf
+
+# Local secrets — NEVER commit real credentials
+secrets.yaml
+
+# Python
+__pycache__/
+*.py[cod]
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

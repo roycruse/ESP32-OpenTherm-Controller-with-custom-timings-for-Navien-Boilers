@@ -1,0 +1,11 @@
+name: Feature Request / Boiler Timing Report
+description: Suggest a feature or share verified calibration numbers for another Navien boiler
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Describe your proposed enhancement or share your boiler model, shield, and measured timing window.
+    validations:
+      required: true

@@ -1,21 +1,25 @@
 # =============================================================================
-# ESP32 OpenTherm Thermostat — Tuned for Navien Boiler (2026-12-04)
+# ESP32 OpenTherm Thermostat — Hardware RMT TX Tuned for Navien Boilers
 # -----------------------------------------------------------------------------
-# Hardware RMT TX (1 MHz / 1 us crystal-clocked, zero CPU/Wi-Fi ISR jitter)
-# using local self-contained component: /homeassistant/esphome/components/opentherm/
+# Uses ESP32 Hardware RMT TX (80 MHz crystal-clocked, 1 us resolution, zero
+# CPU/Wi-Fi ISR jitter) via the custom component in components/opentherm/.
 #
-# Measured Navien acceptance windows & dead-center values:
+# Measured Navien LCB700 acceptance windows & dead-center defaults:
 #   - TX Half-Bit:         480 us (0%) .. 640 us (0%)  -> center: 560 us
 #                          (Navien internal RC oscillator runs ~12% slow: ~1120 us/bit)
 #   - TX Pulse Bias:       +10 us .. +40 us            -> center: +25 us
 #                          (compensates OpenTherm shield optocoupler ON/OFF asymmetry)
 #   - RX Sample Tick:      195 us .. 240 us            -> center: 218 us
 #                          (matches Navien ~1120 us/bit reply timing)
-#   - Inter-Message Delay: 100 ms .. 700 ms            -> peak:   400 ms
+#   - Inter-Message Delay: 100 ms .. 700 ms            -> center: 400 ms
+#
+# IMPORTANT: NEVER set `sync_mode: true` under `opentherm:` — blocking sync
+# mode breaks bit timing on Navien boilers. Keep async mode (the default).
 # =============================================================================
+
 esphome:
   name: esp32-opentherm-thermostat
-  friendly_name: ESP32 Opentherm Thermostat
+  friendly_name: ESP32 OpenTherm Thermostat
   on_boot:
     priority: -100
     then:
@@ -33,6 +37,15 @@ esphome:
             id(ot_hub)->set_rx_sample_us(static_cast<uint16_t>(id(ot_rx_sample_us)->state));
           }
 
+# Option A (local checkout): uses components/opentherm/ from this repository.
+# Option B (direct GitHub pull): replace the block below with:
+#   external_components:
+#     - source:
+#         type: git
+#         url: https://github.com/roycruse/ESP32-OpenTherm-Controller-with-custom-timings-for-Navien-Boilers
+#         ref: main
+#       path: components
+#       components: [opentherm]
 external_components:
   - source:
       type: local
@@ -63,8 +76,8 @@ logger:
 
 api:
   encryption:
-    key: "lfvxFesjBWHmj1/3h/3N6gsX+Sq0ett15oXyBNZ9YEc="
-  reboot_timeout: 0s  # Keeps web_server reachable without reboot loops if HA is offline
+    key: !secret api_encryption_key
+  reboot_timeout: 0s  # Keeps local web_server reachable without reboot loops if HA is offline
 
 web_server:
   port: 80
@@ -78,19 +91,22 @@ wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   power_save_mode: none  # Eliminates Wi-Fi modem-sleep timing jitter
-  reboot_timeout: 5min  # Self-heals Wi-Fi drops without needing a mains power-cycle
+  reboot_timeout: 5min   # Self-heals Wi-Fi drops without needing a power-cycle
   ap:
-    ssid: ESP32 Opentherm Fallback Hotspot
-    password: "Jinlr4lx32Yb"
+    ssid: "ESP32 OpenTherm Fallback"
+    password: !secret ap_password
 
 captive_portal:
 
+# Wiring for DIYLESS / Master OpenTherm Shield on Wemos D1 Mini ESP32:
+# Adjust in_pin / out_pin if your shield uses different GPIOs.
 opentherm:
   id: ot_hub
   in_pin: GPIO21
   out_pin: GPIO22
+  sync_mode: false  # CRITICAL: keep false (async) for Navien boilers
 
-# Boiler Flow Target (0..100% mapped across 35..75°C)
+# Boiler Flow Target (0..100% mapped across 35..75 °C)
 output:
   - platform: opentherm
     t_set:
@@ -99,7 +115,7 @@ output:
       max_value: 75.0
       zero_means_zero: true
 
-# Exposes CH Flow Setpoint & DHW Setpoint to both Home Assistant and the local Web UI
+# Exposes CH Flow Setpoint, DHW Setpoint, and live timing controls to HA & local Web UI
 number:
   - platform: template
     id: ch_flow_setpoint
@@ -126,7 +142,7 @@ number:
       restore_value: true
       initial_value: 60
 
-  # Live Hardware RMT TX & RX Timing Tuning (1 us steps — no reflashing needed)
+  # Live Hardware RMT TX & RX Timing Tuning (1 us steps — saved to NVS, no reflashing needed)
   - platform: template
     id: ot_tx_half_bit_us
     name: "OpenTherm TX Half-Bit"
@@ -208,6 +224,7 @@ switch:
       restore_mode: RESTORE_DEFAULT_ON
 
 # Standard OpenTherm Boiler Telemetry
+# Note: t_ret (ID 28) is omitted because Navien LCB700 has no return thermistor (-40 °C).
 sensor:
   - platform: opentherm
     t_boiler:
@@ -225,7 +242,7 @@ sensor:
     oem_diagnostic_code:
       name: "Boiler OEM Diagnostic Code"
 
-  # Connectivity & Health Diagnostics
+  # Connectivity & OpenTherm Link Health Diagnostics
   - platform: wifi_signal
     name: "WiFi Signal"
     update_interval: 60s
